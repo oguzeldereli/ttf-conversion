@@ -89,7 +89,19 @@ def cpu_reference_kernels():
             w = getattr(f, "__wrapped__", None)
             code = getattr(f, "__code__", None)
             if w is not None and code is not None and code.co_filename.endswith("hub_kernels.py"):
+                _KERNEL_WRAPPERS[mod, n] = f
                 setattr(mod, n, w)
+
+
+_KERNEL_WRAPPERS = {}
+
+
+def restore_kernels():
+    """undo cpu_reference_kernels: put back every wrapper it replaced, so CUDA work later in the same process calls
+    the packages' kernels (fla's chunked delta rule runs in a fraction of the torch reference path's memory and time)"""
+    for (mod, n), f in _KERNEL_WRAPPERS.items():
+        setattr(mod, n, f)
+    _KERNEL_WRAPPERS.clear()
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -421,8 +433,17 @@ def _branch_axes(br, args, kwargs, d, gen, cand):
 # ---------------------------------------------------------------------------------------------------------------------
 # the rules and their check
 
-@torch.no_grad()
 def discover(cfg, seed=0, check=True, log=print):
+    """the rules for cfg's architecture, found on a tiny CPU instance; the modeling module's kernel wrappers, which
+    the tiny model swaps for their torch reference paths, are restored on return"""
+    try:
+        return _discover(cfg, seed, check, log)
+    finally:
+        restore_kernels()
+
+
+@torch.no_grad()
+def _discover(cfg, seed=0, check=True, log=print):
     model = tiny_model(cfg, seed)
     emb = model.get_input_embeddings()
     d = emb.weight.shape[1]
