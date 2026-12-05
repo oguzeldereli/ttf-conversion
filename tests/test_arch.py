@@ -71,3 +71,22 @@ def test_fold_on_other_seed_model():
         out = m(input_ids=x).logits
     assert float((out - ref).abs().max() / ref.abs().max()) < 1e-4
     assert all(rule_for(r, l) is not None for l in decoder_layers(m)[1])
+
+
+def test_restore_kernels_puts_wrappers_back():
+    """cpu_reference_kernels swaps a hub-kernel wrapper for its torch function; restore_kernels puts it back"""
+    import sys, types
+    from ttfconv.arch import cpu_reference_kernels, restore_kernels
+    ns = {}
+    exec(compile("import functools\ndef ref(x):\n    return x\n@functools.wraps(ref)\ndef wrapped(x):\n    return x\n",
+                 "hub_kernels.py", "exec"), ns)
+    mod = types.ModuleType("transformers.models.fake.modeling_fake")
+    mod.op = ns["wrapped"]
+    sys.modules[mod.__name__] = mod
+    try:
+        cpu_reference_kernels()
+        assert mod.op is ns["ref"]
+        restore_kernels()
+        assert mod.op is ns["wrapped"]
+    finally:
+        del sys.modules[mod.__name__]
